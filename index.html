@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Jingle BSAL — Chord Editor (Standalone)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- React and Babel -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    /* small helper to improve mobile textarea feeling */
+    textarea:focus { outline: 2px solid #2563EB; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+  <div id="root" class="min-h-screen p-4"></div>
+
+  <script type="text/babel">
+
+const { useState, useEffect, useRef } = React;
+
+// Helpers
+const NOTES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const ENH = { Db:"C#", Eb:"D#", Gb:"F#", Ab:"G#", Bb:"A#" };
+
+function normalize(n){ if(!n) return n; return ENH[n]||n; }
+function noteIdx(n){ n = normalize(n); return NOTES.indexOf(n); }
+function transposeSingleChord(chord, semitones){
+  const m = chord.match(/^([A-G][b#]?)(.*)$/);
+  if(!m) return chord;
+  const root = normalize(m[1]);
+  const suf = m[2]||\"\";
+  const i = noteIdx(root);
+  if(i===-1) return chord;
+  return NOTES[(i+semitones+NOTES.length)%NOTES.length] + suf;
+}
+
+const ROMAN = { I:0, II:1, III:2, IV:3, V:4, VI:5, VII:6 };
+function buildMajorScale(root){
+  const steps = [2,2,1,2,2,2,1];
+  const r = noteIdx(normalize(root));
+  const out = [NOTES[r]]; let i=r;
+  for(const s of steps.slice(0,6)){ i=(i+s)%NOTES.length; out.push(NOTES[i]); }
+  return out;
+}
+function romanToChord(roman, keyRoot){
+  const m = roman.match(/^([ivIV]+)(.*)$/);
+  if(!m) return roman;
+  const rn = m[1].toUpperCase();
+  const suf = m[2]||\"\";
+  const deg = ROMAN[rn];
+  if(deg===undefined) return roman;
+  const scale = buildMajorScale(keyRoot);
+  return scale[deg] + suf;
+}
+
+function parseLines(text){
+  const lines = text.split(/\\r?\\n/);
+  return lines.map(line=>{
+    const tokens = line.split(/(\\s+)/).filter(t=>t.length>0);
+    return tokens.map(t=>{
+      const m = t.match(/^(\\[([^\\]]+)\\])?(.*)$/);
+      return { chord: m ? (m[2]||null) : null, text: m ? (m[3]||\"\") : t };
+    });
+  });
+}
+
+function App(){
+  const DEFAULT = `JINGLE BSAL\n\n[C]Sampah jadi harta\nBukan lagi noda\n[B]B.S.A.L\nMenjadikan mimpi nyata\n\n[C]Wujudkan kreatifitas\nTak ada yang sia-sia\n[F]Transformasi indah\nJadi mimpi besar\n\n[C]Jadikan sampah menjadi berkah\nB.S.A.L\nSiap mendukung April 2030\nPasti bisa`;
+
+  const [lyrics, setLyrics] = useState(()=>{
+    try{ const h = window.location.hash.slice(1); if(h) return decodeURIComponent(atob(h)); }catch(e){}
+    return localStorage.getItem('jbsal_lyrics') || DEFAULT;
+  });
+  const [semitone, setSemitone] = useState(0);
+  const [capo, setCapo] = useState(0);
+  const [useRoman, setUseRoman] = useState(false);
+  const [romanKey, setRomanKey] = useState('C');
+  const [previewText, setPreviewText] = useState('');
+  const textareaRef = useRef(null);
+
+  useEffect(()=>{ localStorage.setItem('jbsal_lyrics', lyrics); },[lyrics]);
+
+  function buildPreview(){
+    let w = lyrics;
+    if(useRoman){
+      w = w.replace(/\\[([^\\]]+)\\]/g, (m,inside)=>{
+        return `[${romanToChord(inside.trim(), romanKey)}]`;
+      });
+    }
+    const total = semitone - capo;
+    w = w.replace(/\\[([^\\]]+)\\]/g, (m,inside)=>{
+      const parts = inside.split(/(\\/)/g);
+      const t = parts.map(p=>{
+        if(p==='/') return p;
+        const mm = p.match(/^([A-G][b#]?)(.*)$/);
+        if(!mm) return p;
+        return transposeSingleChord(p, total);
+      }).join('');
+      return `[${t}]`;
+    });
+    setPreviewText(w);
+  }
+
+  useEffect(()=>{ buildPreview(); }, [lyrics, semitone, capo, useRoman, romanKey]);
+
+  function copyText(text){
+    navigator.clipboard.writeText(text).then(()=>alert('Tersalin'), e=>alert('Gagal: '+e));
+  }
+  function exportTxt(){
+    const blob = new Blob([lyrics], {type:'text/plain;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href=url; a.download='jingle_bsal.chopro.txt'; a.click(); URL.revokeObjectURL(url);
+  }
+  function shareLink(){
+    try{
+      const encoded = btoa(encodeURIComponent(lyrics));
+      const url = location.origin + location.pathname + '#' + encoded;
+      navigator.clipboard.writeText(url).then(()=>alert('Link disalin ke clipboard'));
+    }catch(e){ alert('Gagal: '+e); }
+  }
+
+  const parsed = parseLines(previewText);
+
+  // Mobile-first simple layout
+  return (
+    <div className="max-w-3xl mx-auto">
+      <header className="mb-4">
+        <h1 className="text-xl font-bold">Jingle BSAL — Chord Editor</h1>
+        <p className="text-sm text-slate-600">Editor sederhana, responsive untuk HP — gunakan tag <code>[C]</code> untuk chord.</p>
+      </header>
+
+      <section className="mb-3">
+        <label className="block text-sm mb-1 font-medium">Lirik</label>
+        <textarea ref={textareaRef} value={lyrics} onChange={e=>setLyrics(e.target.value)} className="w-full h-36 p-3 rounded-md border resize-y text-sm" />
+        <div className="flex gap-2 mt-2 flex-wrap">
+          <button className="px-3 py-2 rounded border text-sm" onClick={()=>{ const pos = textareaRef.current.selectionStart; const before = lyrics.slice(0,pos); const after = lyrics.slice(pos); setLyrics(before + '[C]' + after); setTimeout(()=>textareaRef.current.focus(),50); }}>Insert [C]</button>
+          <button className="px-3 py-2 rounded border text-sm" onClick={()=>copyText(lyrics)}>Salin Source</button>
+          <button className="px-3 py-2 rounded border text-sm" onClick={exportTxt}>Ekspor .txt</button>
+          <button className="px-3 py-2 rounded border text-sm ml-auto" onClick={shareLink}>Bagikan Link</button>
+        </div>
+      </section>
+
+      <section className="mb-3 p-3 rounded-md bg-white border">
+        <div className="flex gap-2 items-center flex-wrap">
+          <div className="flex items-center gap-1">
+            <button className="px-2 py-1 border rounded" onClick={()=>setSemitone(s=>s-1)}>-</button>
+            <div className="w-12 text-center text-sm">{semitone}</div>
+            <button className="px-2 py-1 border rounded" onClick={()=>setSemitone(s=>s+1)}>+</button>
+            <div className="text-xs text-slate-500 ml-2">Transpose</div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label className="text-xs">Capo</label>
+            <select value={capo} onChange={e=>setCapo(parseInt(e.target.value))} className="border rounded px-2 py-1 text-sm">
+              {Array.from({length:13}).map((_,i)=>(<option key={i} value={i}>{i}</option>))}
+            </select>
+          </div>
+
+          <label className="flex items-center gap-2 text-sm ml-2">
+            <input type="checkbox" checked={useRoman} onChange={e=>setUseRoman(e.target.checked)} />
+            Gunakan Romawi
+          </label>
+
+          {useRoman && (
+            <div className="flex items-center gap-2">
+              <label className="text-sm">Key</label>
+              <select value={romanKey} onChange={e=>setRomanKey(e.target.value)} className="border rounded px-2 py-1 text-sm">
+                {NOTES.map(n=>(<option key={n} value={n}>{n}</option>))}
+              </select>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="font-semibold mb-2">Preview</h2>
+        <div className="bg-white border rounded p-3 min-h-[120px]">
+          {parsed.map((line,idx)=>(
+            <div key={idx} className="mb-2">
+              <div className="flex gap-2 flex-wrap items-end">
+                {line.map((tok,i)=>(
+                  <div key={i} className="flex flex-col items-center min-w-[20px] max-w-[220px] break-words">
+                    <div className="text-xs font-semibold min-h-[18px]">{tok.chord}</div>
+                    <div className="text-sm">{tok.text}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <footer className="mt-4 text-center text-xs text-slate-500">Standalone HTML — responsive untuk HP. Simpan file ini dan buka di browser.</footer>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+
+  </script>
+</body>
+</html>
